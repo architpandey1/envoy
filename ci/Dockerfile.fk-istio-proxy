@@ -1,23 +1,22 @@
-# Custom Envoy (this checkout) + Istio proxyv2 image, built entirely inside Docker for CI.
+# Custom Envoy + Istio proxyv2 image (Istio 1.31.3), built entirely inside Docker for CI.
 #
-# Build context = envoy repo root (CI checkout of the branch to build). Needs BuildKit
-# (ci/Dockerfile.fk-istio-proxy.dockerignore is picked up automatically) and a runner
-# with >= 9GB RAM, plenty of disk and several hours on a cold bazel cache.
+# Envoy is built by Bazel from ISTIO_PROXY_REF, whose WORKSPACE pins Envoy 68eef0a0 and
+# applies the rlqs patch. No build context is needed (see the .dockerignore next to this file).
+# Needs BuildKit, a runner with >= 9GB RAM, plenty of disk and several hours on a cold cache.
 #
 #   docker buildx build --platform linux/amd64 \
 #     -f ci/Dockerfile.fk-istio-proxy \
-#     -t jfrog.fkinternal.com/proxy-mesh/istio/proxyv2:1.31.5-distroless-amd64-fk-rlqs .
+#     -t jfrog.fkinternal.com/proxy-mesh/istio/proxyv2:1.31.3-distroless-amd64-fk-rlqs .
 #   docker push <same tag>
 #
 # Keep ISTIO_PROXY_REF / BUILD_TOOLS_IMAGE / BASE_PROXY_IMAGE in sync with the Istio release.
-# ISTIO_PROXY_REF's WORKSPACE pins an Envoy SHA; we override it with this checkout.
 
 ARG BUILD_TOOLS_IMAGE=gcr.io/istio-testing/build-tools-proxy:release-1.31-latest-amd64
-ARG BASE_PROXY_IMAGE=docker.io/istio/proxyv2:1.31.5-distroless
+ARG BASE_PROXY_IMAGE=docker.io/istio/proxyv2:1.31.3-distroless
 
 FROM --platform=linux/amd64 ${BUILD_TOOLS_IMAGE} AS builder
-ARG ISTIO_PROXY_REPO=https://github.com/istio/proxy.git
-ARG ISTIO_PROXY_REF=release-1.31
+ARG ISTIO_PROXY_REPO=https://github.com/architpandey1/proxy.git
+ARG ISTIO_PROXY_REF=release-1.31.3-rlqs
 # Optional: pin storage.googleapis.com when DNS inside the build is flaky (e.g. 142.250.x.x).
 ARG STORAGE_GCS_IP=""
 # Passed through to bazel, e.g. "--remote_cache=https://..." to speed up CI.
@@ -25,12 +24,11 @@ ARG EXTRA_BAZEL_ARGS=""
 ENV HOME=/tmp
 
 RUN git clone --depth 1 --branch "${ISTIO_PROXY_REF}" "${ISTIO_PROXY_REPO}" /work
-COPY . /envoy
 WORKDIR /work
 
 RUN set -eu; \
     if [ -n "${STORAGE_GCS_IP}" ]; then echo "${STORAGE_GCS_IP} storage.googleapis.com" >> /etc/hosts; fi; \
-    make build_envoy BAZEL_BUILD_ARGS="--override_repository=envoy=/envoy ${EXTRA_BAZEL_ARGS}"; \
+    make build_envoy BAZEL_BUILD_ARGS="${EXTRA_BAZEL_ARGS}"; \
     bin="$(find /work/bazel-bin -type f \( -name envoy -o -name envoy-static \) -perm -111 | head -n1)"; \
     [ -n "${bin}" ] || { echo "envoy binary not found under /work/bazel-bin" >&2; exit 1; }; \
     mkdir -p /out && cp -f "${bin}" /out/envoy && chmod 0755 /out/envoy && ls -lh /out/envoy
